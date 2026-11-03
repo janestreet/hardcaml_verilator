@@ -2,6 +2,23 @@ open Core
 open Hardcaml
 open Signal
 
+let%expect_test "missing clock port" =
+  let clock = input "clock" 1 in
+  let circuit =
+    Circuit.create_exn
+      ~name:"missing_clock_port"
+      [ output "q" (reg (Reg_spec.create ~clock ()) vdd) ]
+  in
+  Expect_test_helpers_core.require_does_raise (fun () ->
+    Hardcaml_verilator.create ~clock_names:[ "clcok" ] circuit);
+  [%expect
+    {|
+    ("Specified clock names are not circuit inputs"
+     (missing_clock_names  (clcok))
+     (inferred_clock_names (clock)))
+    |}]
+;;
+
 let%expect_test "Cyclesim with single clock port" =
   List.iter Bool.all ~f:(fun specify_clock_names ->
     let clock = input "clk" 1 in

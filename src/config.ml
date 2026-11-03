@@ -109,6 +109,8 @@ let relevant_object_files t =
 
 let verilator_compilation_command
   ?executable:exe
+  ?(extra_verilog_files = [])
+  ?(extra_args = [])
   ~circuit_name
   ~path_to_verilog
   ~obj_dir
@@ -116,14 +118,25 @@ let verilator_compilation_command
   t
   =
   let verilator_flags = verilator_flags t ~circuit_name in
-  sprintf
-    "CXXFLAGS=\"-fPIC\" %s %s -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY \
-     -Wno-MULTIDRIVEN --cc %s  --Mdir %s %s"
-    (Option.value ~default:(executable t) exe)
-    verilator_flags
-    path_to_verilog
-    obj_dir
-    path_to_cpp_wrapper
+  let verilog_files =
+    path_to_verilog :: extra_verilog_files
+    |> List.map ~f:Filename.quote
+    |> String.concat ~sep:" "
+  in
+  let extra_args = extra_args |> List.map ~f:Filename.quote |> String.concat ~sep:" " in
+  [ "CXXFLAGS=\"-fPIC\""
+  ; Option.value ~default:(executable t) exe |> Filename.quote
+  ; verilator_flags
+  ; "-Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN"
+  ; extra_args
+  ; "--cc"
+  ; verilog_files
+  ; "--Mdir"
+  ; Filename.quote obj_dir
+  ; Filename.quote path_to_cpp_wrapper
+  ]
+  |> List.filter ~f:(Fn.non String.is_empty)
+  |> String.concat ~sep:" "
 ;;
 
 let make_compilation_command ~circuit_name ~obj_dir t =

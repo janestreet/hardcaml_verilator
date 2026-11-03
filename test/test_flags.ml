@@ -8,11 +8,13 @@ let path_to_cpp_wrapper = "wrapper"
 let path_to_shared_lib = "shared"
 let path_to_static_lib = "static"
 
-let verilator_compilation_command (config : Config.t) =
+let verilator_compilation_command ?extra_verilog_files ?extra_args (config : Config.t) =
   let executable = "verilator" in
   Config.verilator_compilation_command
     config
     ~executable
+    ?extra_verilog_files
+    ?extra_args
     ~circuit_name
     ~path_to_verilog
     ~obj_dir
@@ -44,7 +46,7 @@ let%expect_test "default - v5" =
   print Config.default;
   [%expect
     {|
-    CXXFLAGS="-fPIC" verilator -O3 --threads 1 --top-module circuit   -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN --cc verilog  --Mdir obj_dir wrapper
+    CXXFLAGS="-fPIC" 'verilator' -O3 --threads 1 --top-module circuit   -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN --cc 'verilog' --Mdir 'obj_dir' 'wrapper'
     CXXFLAGS="-fPIC -g -O3" OBJCACHE=""  make  -C obj_dir -f Vcircuit.mk Vcircuit__ALL.a wrapper.o verilated.o verilated_threads.o
     g++ -latomic -lpthread -fPIC -O3 -g -shared -o shared obj_dir/wrapper.o obj_dir/verilated.o obj_dir/verilated_threads.o static
     |}]
@@ -54,17 +56,27 @@ let%expect_test "small_cfiles - v5" =
   print Config.small_cfiles;
   [%expect
     {|
-    CXXFLAGS="-fPIC" verilator -O3 --threads 1 --top-module circuit --output-split  5000 --output-split-cfuncs  500 --output-split-ctrace 500  -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN --cc verilog  --Mdir obj_dir wrapper
+    CXXFLAGS="-fPIC" 'verilator' -O3 --threads 1 --top-module circuit --output-split  5000 --output-split-cfuncs  500 --output-split-ctrace 500  -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN --cc 'verilog' --Mdir 'obj_dir' 'wrapper'
     CXXFLAGS="-fPIC -g -O3" OBJCACHE=""  make  -C obj_dir -f Vcircuit.mk Vcircuit__ALL.a wrapper.o verilated.o verilated_threads.o
     g++ -latomic -lpthread -fPIC -O3 -g -shared -o shared obj_dir/wrapper.o obj_dir/verilated.o obj_dir/verilated_threads.o static
     |}]
+;;
+
+let%expect_test "extra Verilog files and arguments" =
+  Stdio.print_endline
+    (verilator_compilation_command
+       ~extra_verilog_files:[ "extra one.v"; "extra_two.v" ]
+       ~extra_args:[ "--no-timing"; "+define+WIDTH=32" ]
+       Config.default);
+  [%expect
+    {| CXXFLAGS="-fPIC" 'verilator' -O3 --threads 1 --top-module circuit   -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN '--no-timing' '+define+WIDTH=32' --cc 'verilog' 'extra one.v' 'extra_two.v' --Mdir 'obj_dir' 'wrapper' |}]
 ;;
 
 let%expect_test "small_cfiles parallel - v5" =
   print { Config.small_cfiles with compilation_processes = Threads.create 27 };
   [%expect
     {|
-    CXXFLAGS="-fPIC" verilator -O3 --threads 1 --top-module circuit --output-split  5000 --output-split-cfuncs  500 --output-split-ctrace 500  -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN --cc verilog  --Mdir obj_dir wrapper
+    CXXFLAGS="-fPIC" 'verilator' -O3 --threads 1 --top-module circuit --output-split  5000 --output-split-cfuncs  500 --output-split-ctrace 500  -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED -Wno-INITIALDLY -Wno-MULTIDRIVEN --cc 'verilog' --Mdir 'obj_dir' 'wrapper'
     CXXFLAGS="-fPIC -g -O3" OBJCACHE="" VM_PARALLEL_BUILDS=1 make -j27 -C obj_dir -f Vcircuit.mk Vcircuit__ALL.a wrapper.o verilated.o verilated_threads.o
     g++ -latomic -lpthread -fPIC -O3 -g -shared -o shared obj_dir/wrapper.o obj_dir/verilated.o obj_dir/verilated_threads.o static
     |}]

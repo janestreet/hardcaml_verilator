@@ -27,40 +27,41 @@ module Simulation_backend = struct
     | Verilator of Cache.t
   [@@deriving sexp, bin_io]
 
-  let flag =
+  let verilator_flags =
     let open Core.Command.Let_syntax in
     [%map_open
-      let use_verilator = flag "verilator" no_arg ~doc:"<flag> Use the verilator backend"
-      and verilator_cache_dir =
+      let cache_dir =
         flag
           "verilator-cache-dir"
           (optional string)
-          ~doc:
-            "<directory> Cache directory for verilator. This can only be set when with \
-             the -verilator flag.)"
+          ~doc:"<directory> Cache directory for verilator."
       and file_name =
         flag
           "verilator-file-name"
           (optional string)
-          ~doc:
-            "<filename> Explicit file name to use for shared library.  This can only be \
-             set with the -verilator flag"
+          ~doc:"<filename> Explicit file name to use for the verilator shared library."
       in
+      match cache_dir, file_name with
+      | None, None -> Cache.No_cache
+      | Some cache_dir, None -> Cache.Hashed { cache_dir; raise_if_not_found = false }
+      | None, Some file_name -> Cache.Explicit { file_name }
+      | Some _, Some _ ->
+        raise_s
+          [%message
+            "only one of -verilator-cache-dir and -verilator-file-name may be specified"]]
+  ;;
+
+  let flag =
+    let open Core.Command.Let_syntax in
+    [%map_open
+      let use_verilator = flag "verilator" no_arg ~doc:"<flag> Use the verilator backend"
+      and cache = verilator_flags in
       if use_verilator
-      then (
-        match verilator_cache_dir, file_name with
-        | None, None -> Verilator No_cache
-        | Some cache_dir, None ->
-          Verilator (Hashed { cache_dir; raise_if_not_found = false })
-        | None, Some file_name -> Verilator (Explicit { file_name })
-        | Some _, Some _ ->
-          raise_s
-            [%message
-              "only one of -verilator-cache-dir and -verilator-file-name may be specified"])
+      then Verilator cache
       else (
-        match verilator_cache_dir, file_name with
-        | None, None -> Hardcaml
-        | _ ->
+        match cache with
+        | No_cache -> Hardcaml
+        | Hashed _ | Explicit _ ->
           raise_s
             [%message
               "-verilator-cache-dir and -verilator-file-name may only be specified along \
@@ -99,6 +100,8 @@ type 'a with_options =
   -> ?build_dir:string
   -> ?verilator_config:Config.t
   -> ?config:Cyclesim.Config.t
+  -> ?extra_verilog_files:string list
+  -> ?verilator_args:string list
   -> 'a
 
 let sprintf = Printf.sprintf
@@ -612,6 +615,8 @@ let compile_circuit
   ?build_dir
   ~(verilator_config : Config.t)
   ~config
+  ~extra_verilog_files
+  ~verilator_args
   ~verilog_contents
   ~circuit
   verilog_name_by_id
@@ -645,6 +650,8 @@ let compile_circuit
     ~verbose
     (Config.verilator_compilation_command
        verilator_config
+       ~extra_verilog_files
+       ~extra_args:verilator_args
        ~circuit_name
        ~path_to_verilog
        ~obj_dir
@@ -662,11 +669,27 @@ let compile_circuit
   path_to_shared_lib
 ;;
 
+let compilation_cache_key ~verilog_contents ~verilator_args ~extra_verilog_files =
+  let frame value = [%string "%{String.length value#Int}:%{value}"] in
+  let section tag values =
+    frame tag :: frame (Int.to_string (List.length values)) :: List.map values ~f:frame
+  in
+  [ section "verilog" [ verilog_contents ]
+  ; section "verilator-args" verilator_args
+  ; section "extra-verilog-files" (List.map extra_verilog_files ~f:In_channel.read_all)
+  ]
+  |> List.concat
+  |> String.concat
+  |> Md5.digest_string
+;;
+
 let compile_circuit_with_cache
   ?(cache = Cache.No_cache)
   ?build_dir
   ~verilator_config
   ~config
+  ~extra_verilog_files
+  ~verilator_args
   circuit
   =
   let shared_lib, verilog_name_by_id =
@@ -685,6 +708,8 @@ let compile_circuit_with_cache
         ?build_dir
         ~verilator_config
         ~config
+        ~extra_verilog_files
+        ~verilator_args
         ~circuit
         ~verilog_contents
         verilog_name_by_id
@@ -711,9 +736,19 @@ let compile_circuit_with_cache
     ( (match cache with
        | No_cache -> compile_circuit ()
        | Hashed { cache_dir; raise_if_not_found } ->
-         let md5 = Md5.digest_string (Rope.to_string verilog_contents) in
-         run_command_exn ~verbose (sprintf "mkdir -p %s" cache_dir);
+         let md5 =
+           compilation_cache_key
+             ~verilog_contents:(Rope.to_string verilog_contents)
+             ~verilator_args
+             ~extra_verilog_files
+         in
          let fname = cache_dir ^/ Md5_lib.to_hex md5 ^ "-" ^ options in
+         (* Only create the cache directory if we actually need to populate it. On a cache
+            hit this avoids requiring write access to the cache directory, which matters
+            when the cache was populated elsewhere and is read via a read-only filesystem
+            view (e.g. hive workers reading a shared NFS cache). *)
+         if not (Sys_unix.file_exists_exn fname)
+         then run_command_exn ~verbose (sprintf "mkdir -p %s" cache_dir);
          check_cached_and_compile ~raise_if_not_found fname
        | Explicit { file_name } ->
          check_cached_and_compile ~raise_if_not_found:false file_name)
@@ -727,10 +762,19 @@ let compile_circuit_and_load_shared_object
   ?build_dir
   ?(verilator_config = Config.from_env)
   ?(config = Cyclesim.Config.default)
+  ?(extra_verilog_files = [])
+  ?(verilator_args = [])
   circuit
   =
   let shared_lib, internal_signals =
-    compile_circuit_with_cache ?cache ?build_dir ~verilator_config ~config circuit
+    compile_circuit_with_cache
+      ?cache
+      ?build_dir
+      ~verilator_config
+      ~config
+      ~extra_verilog_files
+      ~verilator_args
+      circuit
   in
   let create_bindings =
     Staged.unstage
@@ -794,6 +838,24 @@ let infer_clock_names circuit =
   |> Map.data
   |> List.concat_map ~f:(Option.value_map ~default:[] ~f:Signal.names)
   |> List.dedup_and_sort ~compare:String.compare
+;;
+
+let validate_clock_names circuit clock_names =
+  let input_names =
+    Circuit.inputs circuit
+    |> List.map ~f:(fun signal -> List.hd_exn (Signal.names signal))
+  in
+  let input_names = String.Set.of_list input_names in
+  let missing_clock_names =
+    List.filter clock_names ~f:(fun clock_name -> not (Set.mem input_names clock_name))
+  in
+  if not (List.is_empty missing_clock_names)
+  then
+    raise_s
+      [%message
+        "Specified clock names are not circuit inputs"
+          (missing_clock_names : string list)
+          ~inferred_clock_names:(infer_clock_names circuit : string list)]
 ;;
 
 let make_cycle_functions
@@ -970,16 +1032,27 @@ let create
   ?build_dir
   ?(verilator_config = Config.from_env)
   ?(config = Cyclesim.Config.default)
+  ?(extra_verilog_files = [])
+  ?(verilator_args = [])
   ?clock_names
   circuit
   =
   let clock_names =
     match clock_names with
-    | Some clock_names -> clock_names
+    | Some clock_names ->
+      validate_clock_names circuit clock_names;
+      clock_names
     | None -> infer_clock_names circuit
   in
   let shared_object, internal_signals =
-    compile_circuit_with_cache ?cache ?build_dir ~verilator_config ~config circuit
+    compile_circuit_with_cache
+      ?cache
+      ?build_dir
+      ~verilator_config
+      ~config
+      ~extra_verilog_files
+      ~verilator_args
+      circuit
   in
   let ports_and_memories = make_ports_and_memories circuit internal_signals in
   let create_handle =
@@ -1005,6 +1078,7 @@ let create
     ~out_ports_after_clock_edge:ports_and_memories.out_ports_after_clock_edge
     ~reset
     ~clock_mode:`All_one_domain
+    ~clock_signal_uids:(Signal_graph.clock_signal_uids (Circuit.signal_graph circuit))
     ~clocks_aligned:(Fn.const true)
     ~cycle_multiple:1
     ~cycle_check:Fn.id
@@ -1020,6 +1094,13 @@ let create
     ()
 ;;
 
+module For_testing = struct
+  let compilation_cache_key ~verilog_contents ~verilator_args ~extra_verilog_files =
+    compilation_cache_key ~verilog_contents ~verilator_args ~extra_verilog_files
+    |> Md5_lib.to_hex
+  ;;
+end
+
 module With_interface (I : Hardcaml.Interface.S) (O : Hardcaml.Interface.S) = struct
   module Circuit = Circuit.With_interface (I) (O)
 
@@ -1028,6 +1109,8 @@ module With_interface (I : Hardcaml.Interface.S) (O : Hardcaml.Interface.S) = st
     ?build_dir
     ?(verilator_config = Config.from_env)
     ?(config = Cyclesim.Config.default)
+    ?(extra_verilog_files = [])
+    ?(verilator_args = [])
     create_fn
     =
     let circuit = Circuit.create_exn ~name:"simulation" create_fn in
@@ -1037,12 +1120,23 @@ module With_interface (I : Hardcaml.Interface.S) (O : Hardcaml.Interface.S) = st
         ?build_dir
         ~verilator_config
         ~config
+        ~extra_verilog_files
+        ~verilator_args
         circuit
     in
     shared_lib
   ;;
 
-  let create ?cache ?build_dir ?verilator_config ?config ?clock_names create_fn =
+  let create
+    ?cache
+    ?build_dir
+    ?verilator_config
+    ?config
+    ?extra_verilog_files
+    ?verilator_args
+    ?clock_names
+    create_fn
+    =
     let circuit = Circuit.create_exn ~name:"simulation" create_fn in
     let ignore_missing_fields t_list ~of_alist list =
       List.map t_list ~f:(fun (n, w) ->
@@ -1052,7 +1146,15 @@ module With_interface (I : Hardcaml.Interface.S) (O : Hardcaml.Interface.S) = st
       |> of_alist
     in
     Cyclesim.Private.coerce
-      (create ?cache ?build_dir ?verilator_config ?config ?clock_names circuit)
+      (create
+         ?cache
+         ?build_dir
+         ?verilator_config
+         ?config
+         ?extra_verilog_files
+         ?verilator_args
+         ?clock_names
+         circuit)
       ~to_input:
         (ignore_missing_fields
            (I.to_list I.port_names_and_widths)
