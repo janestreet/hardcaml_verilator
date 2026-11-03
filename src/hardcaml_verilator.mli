@@ -44,6 +44,7 @@ module Simulation_backend : sig
     | Verilator of Cache.t
   [@@deriving sexp, bin_io]
 
+  val verilator_flags : Cache.t Core.Command.Param.t
   val flag : t Core.Command.Param.t
 end
 
@@ -67,6 +68,9 @@ type t =
 
 (** Arguments when creating a verilator simulation object.
 
+    - [clock_names] specifies the circuit input ports to toggle as clocks. If omitted,
+      clock ports are inferred. [create] raises if a specified name is not a circuit
+      input.
     - [cache] specifies whether and where to store compiled shared libraries. When set to
       a directory, the [create] functions below first tries to check if an existing
       compilation for the current circuit exists in the specified directory. When set to a
@@ -78,16 +82,30 @@ type t =
       compiled in parallel, and if so with how many parallel jobs.
     - [threads] speficies whether the verilator simulation object should be generated to
       be run in parallel, and if so with how many parallel threads.
-    - [version] specifies which major version of verilator we want to use. *)
+    - [extra_verilog_files] are compiled beside the generated Hardcaml top.
+    - [verilator_args] are passed directly to Verilator. Both participate in hashed cache
+      keys. The key covers the bytes of the listed files only; files they [`include] are
+      not tracked. If an external source has includes, list the headers here too (when
+      they parse standalone) or use [Cache.No_cache]. *)
 type 'a with_options =
   ?cache:Cache.t
   -> ?build_dir:string
   -> ?verilator_config:Config.t
   -> ?config:Cyclesim.Config.t
+  -> ?extra_verilog_files:string list
+  -> ?verilator_args:string list
   -> 'a
 
 val compile_circuit_and_load_shared_object : (Circuit.t -> t) with_options
 val create : (?clock_names:string list -> Circuit.t -> Cyclesim.t_port_list) with_options
+
+module For_testing : sig
+  val compilation_cache_key
+    :  verilog_contents:string
+    -> verilator_args:string list
+    -> extra_verilog_files:string list
+    -> string
+end
 
 module With_interface (I : Hardcaml.Interface.S) (O : Hardcaml.Interface.S) : sig
   val create

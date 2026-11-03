@@ -29,6 +29,8 @@ val executable : t -> string
 
 val verilator_compilation_command
   :  ?executable:string
+  -> ?extra_verilog_files:string list
+  -> ?extra_args:string list
   -> circuit_name:string
   -> path_to_verilog:string
   -> obj_dir:string

@@ -52,5 +52,5 @@ let%expect_test "cyclesim with interface" =
   (match Unix.system (sprintf "ls %s" cache_dir) with
    | Ok () -> ()
    | Error e -> raise_s [%message (e : Core_unix.Exit_or_signal.error)]);
-  [%expect {| 0ff76bd61f23f2bb1f2a46887713b493-O3-procs1-threads1-perfile0-perfunc0.so |}]
+  [%expect {| 79787c4f4529904f4029563fd08f610a-O3-procs1-threads1-perfile0-perfunc0.so |}]
 ;;

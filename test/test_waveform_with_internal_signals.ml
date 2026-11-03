@@ -4,11 +4,7 @@ open Signal
 
 module Alternating = struct
   module I = struct
-    type 'a t =
-      { clock : 'a
-      ; clear : 'a
-      }
-    [@@deriving hardcaml]
+    type 'a t = { clocking : 'a Clocking.t } [@@deriving hardcaml]
   end
 
   module O = struct
@@ -28,7 +24,7 @@ module Alternating = struct
   end
 
   let create (i : Signal.t I.t) =
-    let spec = Reg_spec.create ~clock:i.clock ~clear:i.clear () in
+    let spec = Clocking.to_spec i.clocking in
     let sm = Always.State_machine.create (module State) spec ~enable:vdd in
     let c1 = Always.Variable.reg spec ~enable:vdd ~width:3 in
     let c1_next = c1.value +:. 1 in
@@ -72,7 +68,7 @@ let%expect_test "waveform with internal signals (state machine)" =
   let outputs_before = Cyclesim.outputs ~clock_edge:Before sim in
   let outputs_after = Cyclesim.outputs ~clock_edge:After sim in
   let waveform, sim = Cyclesim.Waveform.create sim in
-  i.clear := Bits.gnd;
+  i.clocking.clear := Bits.gnd;
   for _ = 1 to 12 do
     Cyclesim.cycle sim;
     print_s
@@ -112,12 +108,12 @@ let%expect_test "waveform with internal signals (state machine)" =
     ((value_before 0) (counter1_before 1) (counter2_before 0) (value_after 1)
      (counter1_after 0) (counter2_after 0))
     |}];
-  Waveform.expect ~display_width:80 ~wave_width:1 waveform;
+  Waveform.expect ~display_width:80 ~wave_scale:1 waveform;
   [%expect
     {|
     ┌Signals───────────┐┌Waves─────────────────────────────────────────────────────┐
-    │clock             ││┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─│
-    │                  ││  └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ │
+    │clock             ││──┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐           │
+    │                  ││  └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─          │
     │clear             ││                                                          │
     │                  ││────────────────────────────────────────────────          │
     │value             ││        ┌───────────┐       ┌───────────┐                 │
@@ -150,6 +146,6 @@ let%expect_test "waveform with internal signals (state machine)" =
     │vdd               ││────────────────────────────────────────────────          │
     │                  ││                                                          │
     └──────────────────┘└──────────────────────────────────────────────────────────┘
-    d45932c606eff424a4e4c1f15e414220
+    df4b4979cc683dd0f460e6ece75a2f44
     |}]
 ;;
